@@ -4,9 +4,9 @@ FROM oven/bun:1.4.2-alpine
 
 WORKDIR /app
 
-# 先复制依赖清单，利用镜像层缓存避免每次改代码都重新安装依赖；Bun 的下载缓存挂成构建缓存。只装生产依赖
+# 先复制依赖清单，利用镜像层缓存避免每次改代码都重新安装依赖，只装生产依赖
 COPY package.json bun.lock ./
-RUN --mount=type=cache,target=/root/.bun/install/cache bun install --frozen-lockfile --production
+RUN bun install --frozen-lockfile --production && rm -rf /root/.bun/install/cache
 
 # tsconfig 要一起带上：路径别名由 Bun 照它解析
 COPY tsconfig.json ./
