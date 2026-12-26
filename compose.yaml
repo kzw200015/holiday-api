@@ -1,0 +1,36 @@
+# 部署示例：应用 + PostgreSQL 18。docker compose up -d --build，服务在 http://<本机地址>:8000
+# 配置项都是 HOLIDAY_ 前缀的环境变量，见 configs/config.example.yaml。
+name: holiday-api
+
+services:
+  app:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      HOLIDAY_DATABASE_DSN: postgres://holiday_api:holiday_api@postgres:5432/holiday_api?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:18
+    # 不映射端口，只有同一个 compose 里的 app 能访问
+    environment:
+      POSTGRES_USER: holiday_api
+      POSTGRES_PASSWORD: holiday_api
+      POSTGRES_DB: holiday_api
+    volumes:
+      # PostgreSQL 18 的镜像把数据目录挂载点改成了 /var/lib/postgresql
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      # 走 TCP 检查：首次初始化时临时启动的服务器只监听 unix socket，不带 -h 会提前报告就绪
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U holiday_api -d holiday_api"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  postgres-data:

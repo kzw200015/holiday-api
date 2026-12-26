@@ -1,0 +1,73 @@
+# PR 和推送 main / v* 标签时执行 Go 检查；检查通过后构建镜像（PR 只构建不推送，main 发布 latest，v* 发布对应版本）。
+# 需要在仓库的 Actions 配置里设置变量 DOCKERHUB_USERNAME（Variables）与机密 DOCKERHUB_TOKEN（Secrets）。
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE: kzw200015/holiday-api
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.16
+      # 数据库测试通过 cmd/dev test 共享 1 个 postgres:18 容器，GitHub 的 Ubuntu runner 自带 Docker
+      - run: go run ./cmd/dev test -race ./...
+      # 检查 sqlc 生成代码与查询 SQL 同步
+      - run: go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 generate && git diff --exit-code internal/
+      # db/schema.sql 由迁移生成，改了迁移要一起提交
+      - run: go run ./cmd/dev schema && git diff --exit-code db/schema.sql
+
+  image:
+    needs: [backend]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - if: github.event_name != 'pull_request'
+        uses: docker/login-action@v4
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: latest=false
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha
+            type=ref,event=pr
+      # PR 验证 Dockerfile 可构建（单平台、不推送）；推送 main/tag 时构建并发布多平台镜像
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: ${{ github.event_name != 'pull_request' && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max' || '' }}

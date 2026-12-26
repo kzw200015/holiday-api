@@ -1,0 +1,38 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: standard # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - bodyclose
+    - errorlint
+    - gocritic
+    - misspell
+    - modernize
+    - nilerr
+    - noctx
+    - nolintlint # 也报出不再需要的 nolint 指令（allow-unused 默认为 false）
+    - revive
+    - sqlclosecheck
+    - unconvert
+    - unparam
+    - whitespace
+  # 包依赖方向由 internal/arch_test.go 统一守护，无需为每个领域手工重复维护 depguard 规则。
+  exclusions:
+    # sqlc 生成的代码带有 "Code generated ... DO NOT EDIT." 头，自动跳过
+    generated: lax
+    presets:
+      - comments # 不强制为导出标识符、包写注释
+      - common-false-positives
+      - std-error-handling
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/kzw200015/holiday-api

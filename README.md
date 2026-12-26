@@ -2,101 +2,76 @@
 
 中国节假日查询 API：给一个日期，回答这天是不是休息日、属于哪个节假日。
 
-法定假日与调休按国家公布的安排算，不在安排里的日期按周末判断；「今天」按北京时间算，不跟着服务器的时区走。节假日安排来自 [holiday-cn](https://github.com/NateScarlet/holiday-cn)，存进 PostgreSQL，启动时拉一次，之后每天北京时间 4:30 刷新当年与次年。
+法定假日与调休按国家公布的安排算，不在安排里的日期按周末判断；「今天」按北京时间（UTC+8）算，不跟着服务器的时区走。节假日安排来自 [holiday-cn](https://github.com/NateScarlet/holiday-cn)，存进 PostgreSQL，启动时拉一次，之后每天北京时间 4:30 刷新当年与次年（多实例经 `leases` 表租约互斥）。
 
 ## 接口
 
-两条接口的参数一样：`date` 写成 `YYYY-MM-DD`，省略时查北京时间的今天。
+两条接口的参数一样：`date` 写成 `YYYY-MM-DD`，省略或空串时查北京时间的今天。所有业务接口统一返回 `{"code": 0, "message": "ok", "data": ...}` 信封，并保留 REST 语义的 HTTP 状态码。
 
-`GET /api/holiday/is-holiday`：只回是不是休息日，响应体就是一个 JSON 布尔值。
+`GET /api/holiday/is-holiday`：`data` 为布尔值，表示这天是不是休息日。
 
 ```bash
 $ curl 'http://localhost:8000/api/holiday/is-holiday?date=2026-01-01'
-true
+{"code":0,"message":"ok","data":true}
 ```
 
-`GET /api/holiday/detail`：是不是休息日，外加节假日名称；不在安排里的日期名称为空串。调休上班的日子 `isOffDay` 为 `false`，名称是它所属的节假日。
+`GET /api/holiday/detail`：`data` 为日期详情，含是否休息与节假日名称；不在安排里的日期名称为空串。调休上班的日子 `isOffDay` 为 `false`，名称是它所属的节假日。
 
 ```bash
 $ curl 'http://localhost:8000/api/holiday/detail?date=2026-01-04'
-{"date":"2026-01-04","isOffDay":false,"name":"元旦"}
+{"code":0,"message":"ok","data":{"date":"2026-01-04","isOffDay":false,"name":"元旦"}}
 ```
 
-失败时回 `{"code": 状态码, "message": "一句中文说明"}`，如日期写错回 400。
+参数不合法或路由不存在时由全局错误处理器返回统一 JSON 响应 `{"code": 1, "message": "...", "data": null}` 与对应 HTTP 状态码（如 400、404、405）。
+
+健康检查探针：
+- `GET /api/livez`：进程存活探针（不检查数据库，返回 `200 ok`）
+- `GET /api/readyz`：数据库就绪探针（`200 ok` / `503 database unavailable`）
 
 ## 部署
 
-用 Docker Compose 连同 PostgreSQL 一起起。服务启动时会自动执行迁移，不用手工建表。
-
-新建一个目录，放入 `compose.yaml`：
-
-```yaml
-services:
-  app:
-    image: kzw200015/holiday-api
-    restart: unless-stopped
-    ports:
-      - "8000:8000"
-    environment:
-      DATABASE_URL: postgres://holiday_api:${POSTGRES_PASSWORD}@db:5432/holiday_api
-    depends_on:
-      db:
-        condition: service_healthy
-
-  db:
-    image: postgres:18-alpine
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: holiday_api
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: holiday_api
-    volumes:
-      - db-data:/var/lib/postgresql
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U holiday_api -d holiday_api"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-volumes:
-  db-data:
-```
-
-在同一目录生成 `.env` 存放数据库口令（Compose 会自动读取），然后启动：
+可直接基于 [compose.yaml](compose.yaml) 或镜像 `kzw200015/holiday-api` 与 PostgreSQL 18 一起部署；服务启动时默认自动执行内嵌的 goose 数据库迁移。
 
 ```bash
-echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)" > .env
-docker compose up -d
+docker compose up -d --build
 ```
 
-首次启动要先拉到今年的节假日安排才开始监听，拉不到就拒绝启动；之后库里有数据，数据源暂时连不上也照常起来。数据源在 GitHub 上，服务器连 GitHub 不顺的话设 `HTTPS_PROXY`。已有 PostgreSQL 的话可以去掉 `db` 服务，把 `DATABASE_URL` 指向自己的数据库，数据库账号要有建表、改表的权限。
+首次启动且库里没有今年安排时，会先同步拉取今年的节假日安排再开始监听，拉不到则拒绝启动；之后库里已有今年数据时，启动刷新放到后台执行，数据源暂时连不上也照常启动。
 
-升级：`docker compose pull && docker compose up -d`。
+全部配置项与默认值见 [configs/config.example.yaml](configs/config.example.yaml)。服务默认不读取文件，全部配置可通过 `HOLIDAY_` 前缀环境变量覆盖（层级用下划线连接），常用项：
 
-| 环境变量              | 默认值        | 说明                                                 |
-| --------------------- | ------------- | ---------------------------------------------------- |
-| `DATABASE_URL`        | 必填          | PostgreSQL 连接串                                    |
-| `OUTBOUND_TIMEOUT`    | `30s`         | 拉取节假日数据的超时，等到响应头之后按多久没收到数据算 |
-| `OUTBOUND_USER_AGENT` | 桌面版 Chrome | 拉取节假日数据用的 User-Agent                        |
-| `HTTPS_PROXY`         | 无            | 拉取节假日数据走的代理                               |
-| `LOG_LEVEL`           | `info`        | 日志级别                                             |
-| `PORT`                | `8000`        | 监听端口                                             |
+| 环境变量                       | 默认值        | 说明                                         |
+| ------------------------------ | ------------- | -------------------------------------------- |
+| `HOLIDAY_DATABASE_DSN`         | 必填          | PostgreSQL 连接串                            |
+| `HOLIDAY_SERVER_ADDR`          | `:8000`       | 监听地址                                     |
+| `HOLIDAY_OUTBOUND_TIMEOUT`     | `30s`         | 拉取节假日数据的超时                         |
+| `HOLIDAY_OUTBOUND_USER_AGENT`  | 桌面版 Chrome | 拉取节假日数据用的 User-Agent                |
+| `HOLIDAY_OUTBOUND_PROXY`       | 无            | 可选固定代理地址（留空时自动读取 `HTTPS_PROXY`） |
+| `HOLIDAY_LOG_LEVEL`            | `info`        | 日志级别：`debug` / `info` / `warn` / `error` |
+| `HOLIDAY_LOG_FORMAT`           | `json`        | 日志格式：`json` / `text`                    |
 
-健康检查：`/api/health/live`（进程存活）、`/api/health/ready`（数据库可用）。
+也支持先独立执行迁移再启动应用：`holiday-api -migrate-only`。
 
 ## 开发
 
-需要 [Bun](https://bun.sh) 与 PostgreSQL；跑测试还需要 Docker。
+需要 Go 1.27+、PostgreSQL（或 Docker，供测试与导出 schema）、`sqlc` 和 `golangci-lint`。
 
 ```bash
-bun install
-cp .env.example .env   # 填 DATABASE_URL
-bun run dev            # 监听 :8000
+cp configs/config.example.yaml configs/config.yaml   # 填 database.dsn
+go run ./cmd/dev run                                 # 编译并启动（监听 :8000）
 ```
 
-常用命令：`bun run test`、`bun run typecheck`、`bun run lint`、`bun run format`。
+常用命令（全部经 `cmd/dev` 入口提供）：
 
-技术栈：Hono + Drizzle + PostgreSQL，由 Bun 直接运行 TypeScript 源码。项目结构与约定见 [AGENTS.md](AGENTS.md)，领域术语见 [CONTEXT.md](CONTEXT.md)，架构决策见 [docs/adr](docs/adr)。
+```bash
+go run ./cmd/dev test -race ./...   # 起共享临时 PG 容器运行全量竞态测试
+go run ./cmd/dev lint               # golangci-lint 静态检查
+go run ./cmd/dev fmt                # 格式化 Go 代码
+go run ./cmd/dev generate           # 变更迁移后同步 sqlc 代码与 db/schema.sql
+go run ./cmd/dev build              # 编译二进制到 bin/server
+```
+
+技术栈：Go + `chi/v5` + `pgx/v5` + `sqlc` + `goose` + `gokit` + PostgreSQL。
 
 ## 许可证
 
