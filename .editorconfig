@@ -10,5 +10,8 @@ trim_trailing_whitespace = true
 [*.md]
 trim_trailing_whitespace = false
 
-[*.{ts,json,jsonc,sql,yml,yaml}]
+[*.go]
+indent_style = tab
+
+[*.{json,sql,yml,yaml}]
 indent_size = 2

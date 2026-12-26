@@ -1,0 +1,14 @@
+{
+  "days": [
+    {
+      "name": "元旦",
+      "date": "2026-01-01",
+      "isOffDay": true
+    },
+    {
+      "name": "元旦",
+      "date": "2026-01-04",
+      "isOffDay": false
+    }
+  ]
+}

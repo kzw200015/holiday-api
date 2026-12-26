@@ -1,19 +1,16 @@
-.idea
+/bin/
+coverage.out
+
+.idea/
 *.iws
 *.iml
 *.ipr
 .vscode/
-.opencode/
 .DS_Store
 *.sw?
-
-node_modules/
 *.log
-.ace-tool/
 
-### 本地配置：只跟踪示例文件，真实密钥不入库 ###
-# 本地配置（根目录的 .env），示例见 .env.example
+# 本地配置文件与环境变量：只跟踪示例文件，真实凭据不入库
+configs/config.yaml
 .env
-
-### 个人说明：只给自己看的 Claude Code 项目说明，与 AGENTS.md 一起加载 ###
 CLAUDE.local.md
